@@ -1,0 +1,278 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, Camera, Download, RefreshCw, Sparkles, SwitchCamera, Timer, Images, Type, Sticker, LayoutGrid, CloudUpload } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+
+type Shot = string;
+type Layout = "strip" | "collage";
+const filters = [
+  { name: "Original", css: "none" },
+  { name: "Soft", css: "brightness(1.08) contrast(.92) saturate(.85)" },
+  { name: "Warm", css: "sepia(.18) saturate(1.2) brightness(1.04)" },
+  { name: "Vintage", css: "sepia(.35) contrast(.9) saturate(.75)" },
+  { name: "Mono", css: "grayscale(1)" },
+  { name: "Dreamy", css: "brightness(1.12) saturate(.72) contrast(.88)" }
+];
+const stickers = ["♡", "✿", "★", "☁", "୨୧", "✦", "☺", "♥"];
+const frames = [
+  { name: "Cream", background: "#f5e9e3", border: "#e7d5cc", ink: "#766763" },
+  { name: "Rose", background: "#f7e2e3", border: "#e9b9b6", ink: "#9b6668" },
+  { name: "Lavender", background: "#eee9f5", border: "#d8c9e8", ink: "#766b8a" },
+  { name: "Mint", background: "#e8f0e8", border: "#cbdccf", ink: "#617c69" },
+  { name: "Classic", background: "#fffdf9", border: "#dedbd4", ink: "#625d56" }
+];
+
+export default function Studio() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
+  const [countdown, setCountdown] = useState(3);
+  const [photoCount, setPhotoCount] = useState(4);
+  const [filter, setFilter] = useState("Original");
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const [tick, setTick] = useState<number | null>(null);
+  const [frameName, setFrameName] = useState("Cream");
+  const [sticker, setSticker] = useState("♡");
+  const [caption, setCaption] = useState("CAPTURE YOUR LITTLE MOMENTS");
+  const [layout, setLayout] = useState<Layout>("strip");
+  const selectedFilter = filters.find(f => f.name === filter)?.css ?? "none";
+  const selectedFrame = frames.find(f => f.name === frameName) ?? frames[0];
+
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOn(false);
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    setError("");
+    try {
+      stopCamera();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } }
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      setCameraOn(true);
+    } catch {
+      setError("Kamera tidak dapat diakses. Izinkan akses kamera dan pastikan website dibuka melalui HTTPS atau localhost.");
+    }
+  }, [facing, stopCamera]);
+
+  useEffect(() => () => { streamRef.current?.getTracks().forEach(track => track.stop()); }, []);
+
+  const captureOne = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || video.readyState < 2) return null;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 960;
+    if (facing === "user") {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.filter = selectedFilter;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.filter = "none";
+    return canvas.toDataURL("image/jpeg", .92);
+  };
+
+  const takePhotos = async () => {
+    if (!cameraOn || busy) return;
+    setBusy(true);
+    setShots([]);
+    const captured: string[] = [];
+    for (let i = 0; i < photoCount; i++) {
+      for (let n = countdown; n > 0; n--) {
+        setTick(n);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      setTick(0);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const shot = captureOne();
+      if (shot) captured.push(shot);
+      setShots([...captured]);
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    setTick(null);
+    setBusy(false);
+  };
+
+  const drawCover = (ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, w: number, h: number) => {
+    const scale = Math.max(w / image.width, h / image.height);
+    const sw = w / scale, sh = h / scale;
+    ctx.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, w, h);
+  };
+
+  const createArtwork = async () => {
+    if (!shots.length) return null;
+    const loaded = await Promise.all(shots.map(src => new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("Gagal memuat foto."));
+      im.src = src;
+    })));
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const pad = 34, gap = 18, footer = 112;
+    const bg = selectedFrame.background;
+    if (layout === "strip") {
+      const width = 700, photoW = width - pad * 2, photoH = Math.round(photoW * .72);
+      canvas.width = width;
+      canvas.height = pad * 2 + loaded.length * photoH + (loaded.length - 1) * gap + footer;
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      loaded.forEach((im, i) => {
+        const y = pad + i * (photoH + gap);
+        drawCover(ctx, im, pad, y, photoW, photoH);
+        ctx.strokeStyle = selectedFrame.border; ctx.lineWidth = 5;
+        ctx.strokeRect(pad, y, photoW, photoH);
+      });
+      ctx.fillStyle = selectedFrame.ink; ctx.textAlign = "center";
+      ctx.font = "bold 24px Arial"; ctx.fillText(caption.slice(0, 42), width / 2, canvas.height - 57);
+      ctx.font = "32px Arial"; ctx.fillText(sticker, width / 2, canvas.height - 18);
+    } else {
+      const width = 900, cellW = (width - pad * 2 - gap) / 2, cellH = cellW * .75;
+      const rows = Math.ceil(loaded.length / 2);
+      canvas.width = width;
+      canvas.height = pad * 2 + rows * cellH + (rows - 1) * gap + footer;
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      loaded.forEach((im, i) => {
+        const x = pad + (i % 2) * (cellW + gap);
+        const y = pad + Math.floor(i / 2) * (cellH + gap);
+        drawCover(ctx, im, x, y, cellW, cellH);
+        ctx.strokeStyle = selectedFrame.border; ctx.lineWidth = 5;
+        ctx.strokeRect(x, y, cellW, cellH);
+      });
+      ctx.fillStyle = selectedFrame.ink; ctx.textAlign = "center";
+      ctx.font = "bold 25px Arial"; ctx.fillText(caption.slice(0, 42), width / 2, canvas.height - 57);
+      ctx.font = "34px Arial"; ctx.fillText(sticker, width / 2, canvas.height - 18);
+    }
+    return canvas;
+  };
+
+  const downloadArtwork = async () => {
+    try {
+      const canvas = await createArtwork();
+      if (!canvas) return;
+      const a = document.createElement("a");
+      a.download = `clickme-${layout}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    } catch {
+      setError("Hasil foto belum dapat dibuat. Coba ulangi prosesnya.");
+    }
+  };
+
+  const saveArtwork = async () => {
+    setSaveMessage("");
+    setSaveBusy(true);
+    try {
+      const canvas = await createArtwork();
+      if (!canvas) throw new Error("Ambil foto terlebih dahulu.");
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("Gagal menyiapkan file foto.")), "image/png"));
+      if (blob.size > 8 * 1024 * 1024) throw new Error("Ukuran hasil melebihi batas 8 MB.");
+      const supabase = createClient();
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Sesi login tidak ditemukan. Silakan login kembali.");
+      const path = `${user.id}/${crypto.randomUUID()}.png`;
+      const { error: uploadError } = await supabase.storage.from("clickme-photos").upload(path, blob, { contentType: "image/png", upsert: false });
+      if (uploadError) throw uploadError;
+      const title = `CLICKME ${new Date().toLocaleDateString("id-ID")}`;
+      const { error: insertError } = await supabase.from("photos").insert({ user_id: user.id, title, storage_path: path, mime_type: "image/png", size_bytes: blob.size, visibility: "private" });
+      if (insertError) {
+        await supabase.storage.from("clickme-photos").remove([path]);
+        throw insertError;
+      }
+      setSaveMessage("Berhasil disimpan ke My Gallery.");
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : "Foto gagal disimpan.");
+    } finally { setSaveBusy(false); }
+  };
+
+  const reset = () => { setShots([]); setTick(null); };
+  return <main className="min-h-screen px-4 pb-12 pt-5 md:px-8">
+    <header className="mx-auto flex max-w-6xl items-center justify-between">
+      <Link href="/" className="inline-flex items-center gap-2 text-sm font-semibold text-stone-500 hover:text-stone-900"><ArrowLeft size={17}/> Back home</Link>
+      <Link href="/" className="text-xl font-black tracking-tight">clickme<span className="text-rose">.</span></Link>
+      <div className="flex items-center gap-2"><Link href="/gallery" className="rounded-full border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-600">My Gallery</Link><span className="rounded-full border border-rose/40 bg-white/70 px-3 py-2 text-xs font-semibold text-stone-500">STUDIO 04</span></div>
+    </header>
+    <div className="mx-auto mt-8 max-w-6xl">
+      <div className="mb-7 text-center"><p className="text-xs font-bold tracking-[.3em] text-rose">YOUR MOMENT STARTS HERE</p><h1 className="mt-2 text-4xl font-black tracking-tight">Photobooth Studio</h1><p className="mt-2 text-sm text-stone-500">Capture, decorate, and keep your little moments.</p></div>
+      <div className="grid gap-6 lg:grid-cols-[1.2fr_.8fr]">
+        <section className="rounded-[2rem] border border-white bg-white/80 p-4 shadow-xl shadow-stone-200/50 md:p-6">
+          <div className="relative aspect-[4/3] overflow-hidden rounded-[1.4rem] bg-[#e9e1dc]">
+            <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" style={{ transform: facing === "user" ? "scaleX(-1)" : "none", filter: selectedFilter }}/>
+            {!cameraOn && <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center"><div className="mb-4 rounded-full bg-white/80 p-5 text-rose"><Camera size={34}/></div><p className="text-lg font-bold text-stone-700">Ready when you are!</p><p className="mt-1 max-w-xs text-sm text-stone-500">Aktifkan kamera untuk mulai mengambil foto.</p><button onClick={startCamera} className="mt-5 rounded-full bg-ink px-6 py-3 text-sm font-semibold text-white">Allow camera</button></div>}
+            {tick !== null && <div className="absolute inset-0 flex items-center justify-center bg-black/20"><span className="countdown-number text-8xl font-black text-white drop-shadow-lg">{tick === 0 ? "✦" : tick}</span></div>}
+            {cameraOn && <span className="absolute left-4 top-4 rounded-full bg-black/40 px-3 py-1.5 text-xs font-semibold text-white">● CAMERA LIVE</span>}
+          </div>
+          {error && <p role="alert" className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <button onClick={startCamera} className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-4 py-2.5 text-sm font-semibold"><RefreshCw size={15}/> {cameraOn ? "Restart camera" : "Start camera"}</button>
+            <button onClick={() => setFacing(f => f === "user" ? "environment" : "user")} className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-4 py-2.5 text-sm font-semibold"><SwitchCamera size={15}/> Flip camera</button>
+          </div>
+          <div className="mt-6 flex flex-wrap items-end gap-4">
+            <label className="text-xs font-bold text-stone-500">NUMBER OF PHOTOS<select value={photoCount} onChange={e => setPhotoCount(Number(e.target.value))} className="mt-2 block rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm text-stone-800"><option value={2}>2 photos</option><option value={4}>4 photos</option><option value={6}>6 photos</option></select></label>
+            <label className="text-xs font-bold text-stone-500">COUNTDOWN<select value={countdown} onChange={e => setCountdown(Number(e.target.value))} className="mt-2 block rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm text-stone-800"><option value={3}>3 seconds</option><option value={5}>5 seconds</option><option value={10}>10 seconds</option></select></label>
+            <button disabled={!cameraOn || busy} onClick={takePhotos} className="ml-auto inline-flex items-center gap-2 rounded-full bg-ink px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-stone-300/50 disabled:cursor-not-allowed disabled:opacity-40"><Camera size={17}/>{busy ? "Capturing..." : "Take photos"}</button>
+          </div>
+        </section>
+        <aside className="space-y-5">
+          <section className="rounded-[2rem] border border-white bg-white/80 p-5 shadow-lg shadow-stone-200/40">
+            <div className="flex items-center gap-2"><Sparkles size={17} className="text-rose"/><h2 className="font-bold">Photo filters</h2></div>
+            <div className="mt-4 grid grid-cols-3 gap-2">{filters.map(f => <button key={f.name} onClick={() => setFilter(f.name)} className={`rounded-xl border px-2 py-3 text-xs font-semibold transition ${filter === f.name ? "border-rose bg-blush text-stone-800" : "border-stone-200 bg-white text-stone-500 hover:bg-stone-50"}`}>{f.name}</button>)}</div>
+          </section>
+          <section className="rounded-[2rem] border border-white bg-white/80 p-5 shadow-lg shadow-stone-200/40">
+            <div className="flex items-center justify-between"><div className="flex items-center gap-2"><Images size={17} className="text-rose"/><h2 className="font-bold">Your photos</h2></div><span className="text-xs text-stone-400">{shots.length}/{photoCount}</span></div>
+            <div className="mt-4 min-h-36 rounded-2xl bg-[#f5e9e3] p-3">
+              {shots.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center text-center text-stone-400"><Camera size={25}/><p className="mt-2 text-xs">Your photos will appear here</p></div> : <div className="grid grid-cols-2 gap-2">{shots.map((src, i) => <img key={i} src={src} alt={`Captured photo ${i+1}`} className="aspect-[4/3] w-full rounded-lg object-cover"/> )}</div>}
+            </div>
+            <button onClick={reset} disabled={!shots.length || busy} className="mt-3 w-full rounded-full border border-stone-200 bg-white px-3 py-3 text-xs font-bold disabled:opacity-40">Retake all photos</button>
+          </section>
+        </aside>
+      </div>
+
+      <section className="mt-7 rounded-[2rem] border border-white bg-white/85 p-5 shadow-xl shadow-stone-200/40 md:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-bold tracking-[.25em] text-rose">MAKE IT YOURS</p><h2 className="mt-1 text-2xl font-black">Photo editor</h2></div><span className="rounded-full bg-[#f7e8e5] px-3 py-2 text-xs font-semibold text-stone-500">Stage 3 · Editor</span></div>
+        <div className="mt-6 grid gap-7 lg:grid-cols-[.9fr_1.1fr]">
+          <div className="space-y-5">
+            <div><label className="flex items-center gap-2 text-sm font-bold"><LayoutGrid size={16}/> Layout</label><div className="mt-2 flex gap-2"><button onClick={() => setLayout("strip")} className={`rounded-full px-4 py-2 text-sm font-semibold ${layout === "strip" ? "bg-ink text-white" : "border border-stone-200 bg-white"}`}>Photo strip</button><button onClick={() => setLayout("collage")} className={`rounded-full px-4 py-2 text-sm font-semibold ${layout === "collage" ? "bg-ink text-white" : "border border-stone-200 bg-white"}`}>Collage</button></div></div>
+            <div><label className="text-sm font-bold">Frame style</label><div className="mt-2 grid grid-cols-3 gap-2">{frames.map(f => <button key={f.name} onClick={() => setFrameName(f.name)} className={`rounded-xl border p-2 text-xs font-semibold ${frameName === f.name ? "border-rose ring-2 ring-rose/20" : "border-stone-200"}`}><span className="mb-2 block h-8 rounded-md" style={{background:f.background,border:`3px solid ${f.border}`}}/>{f.name}</button>)}</div></div>
+            <div><label className="flex items-center gap-2 text-sm font-bold"><Sticker size={16}/> Decorative sticker</label><div className="mt-2 flex flex-wrap gap-2">{stickers.map(s => <button key={s} onClick={() => setSticker(s)} className={`h-10 w-10 rounded-xl border text-xl ${sticker === s ? "border-rose bg-blush" : "border-stone-200 bg-white"}`}>{s}</button>)}</div></div>
+            <div><label className="flex items-center gap-2 text-sm font-bold"><Type size={16}/> Caption</label><input maxLength={42} value={caption} onChange={e => setCaption(e.target.value)} className="mt-2 w-full rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-rose"/><p className="mt-1 text-xs text-stone-400">Maksimal 42 karakter.</p></div>
+            <button onClick={downloadArtwork} disabled={!shots.length || busy || saveBusy} className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-4 text-sm font-bold text-stone-700 disabled:opacity-40"><Download size={17}/> Download edited artwork</button>
+            <button onClick={saveArtwork} disabled={!shots.length || busy || saveBusy} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-ink px-5 py-4 text-sm font-bold text-white disabled:opacity-40"><CloudUpload size={17}/>{saveBusy ? "Saving to cloud…" : "Save to My Gallery"}</button>
+            {saveMessage && <p role="status" className="rounded-xl bg-blush px-4 py-3 text-center text-xs font-semibold text-stone-700">{saveMessage} {saveMessage.includes("Berhasil") ? <Link href="/gallery" className="underline">Open gallery</Link> : null}</p>}
+          </div>
+          <div className="flex min-h-[350px] items-center justify-center rounded-[1.5rem] bg-[#f2eeea] p-5">
+            {shots.length === 0 ? <div className="text-center text-stone-400"><Sparkles size={30} className="mx-auto"/><p className="mt-3 text-sm">Take photos to see your design preview.</p></div> :
+              <div className="w-full max-w-[360px] p-4 shadow-xl" style={{background:selectedFrame.background}}>
+                {layout === "strip" ? <div className="space-y-2">{shots.map((src,i)=><img key={i} src={src} alt={`Preview ${i+1}`} className="aspect-[4/3] w-full object-cover" style={{border:`3px solid ${selectedFrame.border}`}}/>)}</div> :
+                  <div className="grid grid-cols-2 gap-2">{shots.map((src,i)=><img key={i} src={src} alt={`Preview ${i+1}`} className="aspect-[4/3] w-full object-cover" style={{border:`3px solid ${selectedFrame.border}`}}/>)}</div>}
+                <p className="mt-4 text-center text-xs font-bold tracking-wide" style={{color:selectedFrame.ink}}>{caption || " "}</p><p className="mt-1 text-center text-2xl" style={{color:selectedFrame.ink}}>{sticker}</p>
+              </div>}
+          </div>
+        </div>
+      </section>
+      <p className="mt-5 text-center text-[11px] leading-5 text-stone-400"><Timer size={12} className="mr-1 inline"/> Foto diproses di browser dan belum disimpan ke server. Gunakan HTTPS atau localhost untuk akses kamera.</p>
+    </div>
+    <canvas ref={canvasRef} className="hidden"/>
+  </main>;
+}

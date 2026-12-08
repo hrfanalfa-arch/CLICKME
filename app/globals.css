@@ -1,0 +1,12 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fbf7f0; color: #302c2b; }
+button, select { cursor: pointer; }
+.photo-placeholder { position: relative; overflow: hidden; border-radius: 10px; background: linear-gradient(135deg,#e8c9c0,#f3e4dc 48%,#d8c7bd); }
+.photo-placeholder::before { content: "♡"; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.85); font-size: 42px; }
+.countdown-number { animation: pop .3s ease-out; }
+@keyframes pop { from { transform: scale(.55); opacity: .3 } to { transform: scale(1); opacity: 1 } }
