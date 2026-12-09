@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Camera, Download, RefreshCw, Sparkles, SwitchCamera, Timer, Images, Type, Sticker, LayoutGrid, CloudUpload } from "lucide-react";
+import { ArrowLeft, Camera, Download, RefreshCw, Sparkles, SwitchCamera, Timer, Images, Type, Sticker, LayoutGrid, CloudUpload, ImageUp } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 type Shot = string;
@@ -28,6 +28,7 @@ export default function Studio() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [shots, setShots] = useState<Shot[]>([]);
   const [cameraOn, setCameraOn] = useState(false);
   const [error, setError] = useState("");
@@ -206,6 +207,46 @@ export default function Studio() {
     } finally { setSaveBusy(false); }
   };
 
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setSaveMessage("");
+    setSaveBusy(true);
+    try {
+      if (!file.type.startsWith("image/")) throw new Error("File harus berupa gambar.");
+      if (file.size > 8 * 1024 * 1024) throw new Error("Ukuran file melebihi batas 8 MB.");
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 1600;
+      let width = bitmap.width, height = bitmap.height;
+      const scale = Math.min(1, maxDim / Math.max(width, height));
+      width = Math.round(width * scale);
+      height = Math.round(height * scale);
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Gagal memproses gambar.");
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("Gagal mengompresi gambar.")), "image/jpeg", .85));
+      const supabase = createClient();
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Sesi login tidak ditemukan. Silakan login kembali.");
+      const path = `${user.id}/${crypto.randomUUID()}.jpg`;
+      const { error: uploadError } = await supabase.storage.from("clickme-photos").upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (uploadError) throw uploadError;
+      const title = `Unggahan ${new Date().toLocaleDateString("id-ID")}`;
+      const { error: insertError } = await supabase.from("photos").insert({ user_id: user.id, title, storage_path: path, mime_type: "image/jpeg", size_bytes: blob.size, visibility: "private" });
+      if (insertError) {
+        await supabase.storage.from("clickme-photos").remove([path]);
+        throw insertError;
+      }
+      setSaveMessage("Foto dari galeri berhasil disimpan ke My Gallery.");
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : "Unggahan gagal.");
+    } finally { setSaveBusy(false); }
+  };
+
   const reset = () => { setShots([]); setTick(null); };
   return <main className="min-h-screen px-4 pb-12 pt-5 md:px-8">
     <header className="mx-auto flex max-w-6xl items-center justify-between">
@@ -259,6 +300,8 @@ export default function Studio() {
             <div><label className="flex items-center gap-2 text-sm font-bold"><Type size={16}/> Caption</label><input maxLength={42} value={caption} onChange={e => setCaption(e.target.value)} className="mt-2 w-full rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-rose"/><p className="mt-1 text-xs text-stone-400">Maksimal 42 karakter.</p></div>
             <button onClick={downloadArtwork} disabled={!shots.length || busy || saveBusy} className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-4 text-sm font-bold text-stone-700 disabled:opacity-40"><Download size={17}/> Download edited artwork</button>
             <button onClick={saveArtwork} disabled={!shots.length || busy || saveBusy} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-ink px-5 py-4 text-sm font-bold text-white disabled:opacity-40"><CloudUpload size={17}/>{saveBusy ? "Saving to cloud…" : "Save to My Gallery"}</button>
+            <button onClick={() => fileRef.current?.click()} disabled={saveBusy} className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-dashed border-stone-300 bg-white px-5 py-4 text-sm font-bold text-stone-600 disabled:opacity-40"><ImageUp size={17}/> Upload dari galeri HP</button>
+            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
             {saveMessage && <p role="status" className="rounded-xl bg-blush px-4 py-3 text-center text-xs font-semibold text-stone-700">{saveMessage} {saveMessage.includes("Berhasil") ? <Link href="/gallery" className="underline">Open gallery</Link> : null}</p>}
           </div>
           <div className="flex min-h-[350px] items-center justify-center rounded-[1.5rem] bg-[#f2eeea] p-5">

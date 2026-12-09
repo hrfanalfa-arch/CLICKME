@@ -3,10 +3,31 @@
 @tailwind utilities;
 
 :root { color-scheme: light; }
+html.dark { color-scheme: dark; }
+
 * { box-sizing: border-box; }
-body { margin: 0; background: #fbf7f0; color: #302c2b; }
+body { margin: 0; background: #fbf7f0; color: #302c2b; transition: background .3s ease, color .3s ease; }
+html.dark body { background: #1b1917; color: #e9e4de; }
+
 button, select { cursor: pointer; }
+
 .photo-placeholder { position: relative; overflow: hidden; border-radius: 10px; background: linear-gradient(135deg,#e8c9c0,#f3e4dc 48%,#d8c7bd); }
 .photo-placeholder::before { content: "♡"; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.85); font-size: 42px; }
+
 .countdown-number { animation: pop .3s ease-out; }
 @keyframes pop { from { transform: scale(.55); opacity: .3 } to { transform: scale(1); opacity: 1 } }
+
+/* Tahap 1 (#15): animasi transisi berbasis transform/opacity */
+.fade-in { animation: fadeIn .45s ease both; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.hover-lift { transition: transform .2s ease, box-shadow .2s ease; }
+.hover-lift:hover { transform: translateY(-4px); box-shadow: 0 14px 30px -12px rgba(0,0,0,.18); }
+
+/* Dark mode: permukaan umum */
+html.dark .bg-white { background-color: #262220; }
+html.dark .bg-white\/80, html.dark .bg-white\/85, html.dark .bg-white\/90, html.dark .bg-white\/70 { background-color: rgba(38,34,32,.85); }
+html.dark .border-white { border-color: #322d2a; }
+html.dark .border-stone-200 { border-color: #3a3531; }
+html.dark .text-stone-500 { color: #a89f96; }
+html.dark .text-stone-400 { color: #8a8178; }
+html.dark .text-stone-600, html.dark .text-stone-700, html.dark .text-stone-800 { color: #d6cfc7; }
