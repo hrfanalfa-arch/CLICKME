@@ -21,6 +21,7 @@
 - Halaman baru: `app/popular/page.tsx` (leaderboard), `app/profile/[id]/page.tsx` (profil publik).
 - Event RSVP (`app/events/[id]/page.tsx`, `supabase/stage-8-enhancements.sql`).
 - Komentar realtime di community, auto-flag laporan ≥3 via trigger SQL.
+- Studio: 36 filter, 24 layout, 52 template cover (`lib/studio-data.ts`, `components/studio.tsx`). Layout kinds: strip/grid/mosaic/polaroid/cinematic.
 
 ## Pitfalls
 - `lib/supabase/server.ts` and `middleware.ts` cookie callbacks need explicit `{ name; value; options?: CookieOptions }[]` types (TS strict).
